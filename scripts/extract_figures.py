@@ -226,7 +226,7 @@ class Doc:
 
     def obstacle(self, ln):
         text = ln.text
-        if abs(ln.size - self.body) <= 1.0 and ln.rect.width >= 0.6 * self.col_w and len(text) >= 15:
+        if abs(ln.size - self.body) <= 1.0 and ln.rect.width >= 0.6 * self.col_w and len(text) >= 15 and ln.gap < 1.5 * ln.size:
             return True
         if HEAD_RE.match(text) and len(text) < 90 and ln.size >= self.body - 0.5:
             return True
@@ -325,17 +325,23 @@ def figure_region(doc_info, pno, cap, cap_lines, up, blocked=(), other_caps=()):
     for line in side:
         if not doc_info.obstacle(line):
             continue
-        if any(g.y0 < line.rect.y0 - 1 and g.y1 > line.rect.y1 + 1 and hov(line.rect, (g.x0, g.x1)) for g in graphics):
+        v_spans = [g for g in graphics if g.y0 < line.rect.y0 - 1 and g.y1 > line.rect.y1 + 1]
+        if any(hov(line.rect, (g.x0, g.x1)) for g in v_spans):
+            continue
+        # Text flanked by left/right plot spines sits inside a subplot frame.
+        if any(g.x0 <= line.rect.x0 + 2 for g in v_spans) and any(g.x1 >= line.rect.x1 - 2 for g in v_spans):
             continue
         is_body_or_head = (
             abs(line.size - doc_info.body) <= 1.0
             and line.rect.width >= 0.6 * doc_info.col_w
             and len(line.text) >= 15
+            and line.gap < 1.5 * line.size
         ) or bool(HEAD_RE.match(line.text))
         if not is_body_or_head:
             has_above = any(0 <= line.rect.y0 - g.y1 <= 60 for g in graphics)
             has_below = any(0 <= g.y0 - line.rect.y1 <= 60 for g in graphics)
-            if has_above and has_below:
+            at_col_left = min(abs(line.rect.x0 - doc_info.left), abs(line.rect.x0 - doc_info.mid)) <= 18
+            if (has_above and has_below) or (not at_col_left and any(0 <= g.y0 - line.rect.y1 <= 24 for g in graphics)):
                 continue
         obstacles.append(line)
 
@@ -350,7 +356,13 @@ def figure_region(doc_info, pno, cap, cap_lines, up, blocked=(), other_caps=()):
             + [c.y1 for c in other if c.y1 <= cap.y0 + 1],
             default=doc_info.hb[pno],
         )
-        graphics = [g for g in graphics if g.y0 >= limit - 1]
+        clipped = []
+        for g in graphics:
+            if g.y0 >= limit - 1:
+                clipped.append(g)
+            elif g.y1 > limit + 4 and (g.y1 - limit) >= 0.7 * max(g.height, 1):
+                clipped.append(fitz.Rect(g.x0, limit, g.x1, g.y1))
+        graphics = clipped
         bb = grow(graphics, cap.y0, True, [l for l in non_obst if l.rect.y0 >= limit - 1])
     else:
         limit = min(
@@ -359,7 +371,13 @@ def figure_region(doc_info, pno, cap, cap_lines, up, blocked=(), other_caps=()):
             + [c.y0 for c in other if c.y0 >= cap.y1 - 1],
             default=doc_info.ft[pno],
         )
-        graphics = [g for g in graphics if g.y1 <= limit + 1]
+        clipped = []
+        for g in graphics:
+            if g.y1 <= limit + 1:
+                clipped.append(g)
+            elif g.y0 < limit - 4 and (limit - g.y0) >= 0.7 * max(g.height, 1):
+                clipped.append(fitz.Rect(g.x0, g.y0, g.x1, limit))
+        graphics = clipped
         bb = grow(graphics, cap.y1, False, [l for l in non_obst if l.rect.y1 <= limit + 1])
 
     if bb is None:
@@ -432,6 +450,12 @@ def table_region(doc_info, pno, cap, cap_lines):
             if inside(line) and line.rect.y0 >= bb.y0 - 2 and line.rect.y1 <= bb.y1 + 2:
                 bb |= line.rect
 
+        # Booktabs tables with >=3 full-width rules already enclose all rows.
+        outer_rule = group[-1]
+        if len(group) >= 3 and outer_rule.width >= 0.85 * bb.width:
+            return bb if bb.height > 12 else None
+
+        obst_blocks = {l.block for l in lines if doc_info.obstacle(l) and l.gap < 1.5 * l.size}
         rest = [l for l in lines if inside(l) and (l.rect.y0 >= bb.y1 - 1 if below else l.rect.y1 <= bb.y0 + 1)]
         rest.sort(key=(lambda l: l.rect.y0) if below else (lambda l: -l.rect.y1))
         edge = bb.y1 if below else bb.y0
@@ -442,7 +466,7 @@ def table_region(doc_info, pno, cap, cap_lines):
                 break
             if any(g.intersects(line.rect) for g in blobs):
                 break
-            if (doc_info.obstacle(line) and line.gap < 1.5 * line.size) or match_caption(line)[0]:
+            if line.block in obst_blocks or line.gap < 1.2 * line.size or match_caption(line)[0]:
                 break
             bb |= line.rect
             edge = bb.y1 if below else bb.y0
