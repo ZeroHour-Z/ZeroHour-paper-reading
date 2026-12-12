@@ -144,11 +144,17 @@ class Doc:
         imgs = Counter()
 
         def norm_key(ln):
-            return re.sub(r"\d+", "#", ln.text)[:60]
+            txt = ln.text.strip()
+            # Only consider text with letters (headers/titles) or pure integer page numbers.
+            if sum(c.isalpha() for c in txt) < 3 and not re.fullmatch(r"\d{1,4}", txt):
+                return None
+            return re.sub(r"\d+", "#", txt)[:60]
 
         for pno, page in enumerate(self.doc):
             for ln in self.lines[pno]:
                 key = norm_key(ln)
+                if not key:
+                    continue
                 if ln.rect.y1 < 0.13 * height:
                     top[key].add(pno)
                 elif ln.rect.y0 > 0.87 * height:
@@ -165,8 +171,14 @@ class Doc:
                     k = norm_key(ln)
                     in_band = (ln.rect.y1 < 0.13 * height) if is_top else (ln.rect.y0 > 0.87 * height)
                     if k in keys and in_band:
-                        pos[k].append(round(ln.rect.y1 if is_top else ln.rect.y0))
-            return {k: Counter(v).most_common(1)[0][0] for k, v in pos.items()}
+                        pos[k].append((pno, round(ln.rect.y1 if is_top else ln.rect.y0)))
+            out = {}
+            for k, pairs in pos.items():
+                best_y = Counter(y for _, y in pairs).most_common(1)[0][0]
+                matched_pages = {p for p, y in pairs if abs(y - best_y) <= 3}
+                if len(matched_pages) >= need:
+                    out[k] = best_y
+            return out
 
         top_y = typical_y({k for k, ps in top.items() if len(ps) >= need}, True)
         bot_y = typical_y({k for k, ps in bot.items() if len(ps) >= need}, False)
