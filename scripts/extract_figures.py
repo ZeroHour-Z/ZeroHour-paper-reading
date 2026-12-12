@@ -429,7 +429,7 @@ def table_region(doc_info, pno, cap, cap_lines):
     span = doc_info.span_for(cap)
     height = page.rect.height
     rules = [g for g in doc_info.graphics(pno) if g.height < 2.5 and g.width > 0.25 * doc_info.col_w and in_span(g, span)]
-    other_caps = [l for l in lines if l not in cap_lines and match_caption(l)[0]]
+    other_caps = [l for l in lines if l not in cap_lines and hov(l.rect, span) and match_caption(l)[0]]
 
     def grab(seq, below):
         group = [seq[0]]
